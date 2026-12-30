@@ -1,0 +1,28 @@
+[Unit]
+Description=Open WebUI chat interface
+
+[Container]
+Image=ghcr.io/open-webui/open-webui:v0.14.3
+ContainerName=open-webui
+Network=edge.network
+Volume=open-webui.volume:/app/backend/data
+Environment=TZ=Asia/Dhaka
+Environment=WEBUI_URL=https://chat.home.arpa
+Environment=CORS_ALLOW_ORIGIN=https://chat.home.arpa
+Environment=ENABLE_OLLAMA_API=false
+Environment=ENABLE_COMMUNITY_SHARING=false
+Environment=ENABLE_FOLLOW_UP_GENERATION=false
+# Read on the FIRST start only. Later changes: Admin Panel > Settings > Connections.
+Environment=OPENAI_API_BASE_URL=http://192.168.0.200:8080/v1
+Secret=llama-api-key,type=env,target=OPENAI_API_KEY
+Secret=webui-secret-key,type=env,target=WEBUI_SECRET_KEY
+NoNewPrivileges=true
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=2G
+
+[Install]
+WantedBy=default.target

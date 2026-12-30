@@ -1,0 +1,4 @@
+feeds.home.arpa {
+	tls internal
+	reverse_proxy freshrss:80
+}

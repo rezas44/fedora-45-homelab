@@ -1,0 +1,4 @@
+dossier.home.arpa {
+	tls internal
+	reverse_proxy dossier:3000
+}

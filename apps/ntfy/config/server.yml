@@ -1,0 +1,8 @@
+# ~/.config/ntfy/server.yml  (mode 644, no secrets in here)
+base-url: "https://ntfy.home.arpa"
+listen-http: ":80"
+behind-proxy: true
+cache-file: "/var/cache/ntfy/cache.db"
+# Nobody reads or writes without an account or a token.
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"

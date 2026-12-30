@@ -1,0 +1,23 @@
+[Unit]
+Description=llama.cpp model server (GPU, one model at a time)
+
+[Container]
+Image=ghcr.io/ggml-org/llama.cpp:server-cuda-b13409
+ContainerName=llama-server
+AddDevice=nvidia.com/gpu=all
+# No :z here. The disk has a root-owned lost+found folder that rootless Podman
+# cannot relabel (exit code 126). Docs chapter 07 sets the label once instead.
+Volume=/srv/models:/models:ro
+Volume=%h/.config/llama:/etc/llama:ro,z
+PublishPort=8080:8080
+Secret=llama-api-key,type=mount,target=/run/secrets/llama-api-key
+Exec=--host 0.0.0.0 --port 8080 --models-preset /etc/llama/models.ini --models-max 1 --sleep-idle-seconds 600 --api-key-file /run/secrets/llama-api-key
+NoNewPrivileges=true
+
+[Service]
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target

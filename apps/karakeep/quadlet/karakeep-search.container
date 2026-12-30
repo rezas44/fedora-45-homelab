@@ -1,0 +1,20 @@
+[Unit]
+Description=Search index for Karakeep
+
+[Container]
+# The version Karakeep 0.36.0 asks for. Newer ones cannot read an older index.
+Image=docker.io/getmeili/meilisearch:v1.55.0
+ContainerName=karakeep-search
+Network=karakeep.network
+Volume=karakeep-search.volume:/meili_data
+Environment=MEILI_NO_ANALYTICS=true
+Secret=karakeep-search-key,type=env,target=MEILI_MASTER_KEY
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

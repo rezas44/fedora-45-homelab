@@ -1,0 +1,16 @@
+[Unit]
+Description=Job queue for Immich
+
+[Container]
+Image=docker.io/valkey/valkey:9-alpine
+ContainerName=immich-valkey
+Network=immich.network
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=128M
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,4 @@
+photos.home.arpa {
+	tls internal
+	reverse_proxy 192.168.0.200:2283
+}

@@ -1,0 +1,4 @@
+keep.home.arpa {
+	tls internal
+	reverse_proxy karakeep:3000
+}

@@ -1,0 +1,17 @@
+[Unit]
+Description=Job queue for Paperless-ngx
+
+[Container]
+Image=docker.io/valkey/valkey:9-alpine
+ContainerName=paperless-broker
+Network=paperless-internal.network
+Volume=paperless-broker.volume:/data
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=128M
+
+[Install]
+WantedBy=default.target

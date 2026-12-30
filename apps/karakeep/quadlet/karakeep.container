@@ -1,0 +1,31 @@
+[Unit]
+Description=Karakeep bookmarks and page archive
+Wants=karakeep-chrome.service karakeep-search.service
+After=karakeep-chrome.service karakeep-search.service
+
+[Container]
+Image=ghcr.io/karakeep-app/karakeep:0.36.0
+ContainerName=karakeep
+Network=edge.network
+Network=karakeep.network
+Volume=karakeep-data.volume:/data
+Environment=DATA_DIR=/data
+Environment=MEILI_ADDR=http://karakeep-search:7700
+Environment=BROWSER_WEB_URL=http://karakeep-chrome:9222
+Environment=NEXTAUTH_URL=https://keep.home.arpa
+# Automatic tags from the model on homeserver
+Environment=OPENAI_BASE_URL=http://192.168.0.200:8080/v1
+Environment=INFERENCE_TEXT_MODEL=generalist
+Environment=INFERENCE_CONTEXT_LENGTH=8000
+Secret=karakeep-auth,type=env,target=NEXTAUTH_SECRET
+Secret=karakeep-search-key,type=env,target=MEILI_MASTER_KEY
+Secret=llama-api-key,type=env,target=OPENAI_API_KEY
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target

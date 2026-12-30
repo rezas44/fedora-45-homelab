@@ -1,0 +1,4 @@
+# No way out to the internet: only Dossier and its database are on it.
+[Network]
+NetworkName=dossier-internal
+Internal=true

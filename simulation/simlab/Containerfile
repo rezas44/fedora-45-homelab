@@ -1,0 +1,10 @@
+# JupyterLab with DEVSIM (devices), Meep (optics) and tmm (thin films).
+FROM docker.io/mambaorg/micromamba:2.10.0-ubuntu24.04
+
+COPY environment.yml /tmp/environment.yml
+RUN micromamba install --yes --name base --file /tmp/environment.yml \
+    && micromamba clean --all --yes
+
+WORKDIR /work
+EXPOSE 8888
+CMD ["jupyter", "lab", "--ip=0.0.0.0", "--port=8888", "--no-browser", "--ServerApp.root_dir=/work"]

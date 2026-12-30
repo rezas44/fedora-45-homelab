@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily health check with an alert
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

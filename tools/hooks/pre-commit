@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Stops a commit that contains a secret.
+# Switch on once per clone:  git config core.hooksPath tools/hooks
+exec bash "$(git rev-parse --show-toplevel)/tools/check-secrets.sh"

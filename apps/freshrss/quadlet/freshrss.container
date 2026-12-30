@@ -1,0 +1,20 @@
+[Unit]
+Description=FreshRSS feed reader
+
+[Container]
+Image=docker.io/freshrss/freshrss:1.31.1
+ContainerName=freshrss
+Network=edge.network
+Volume=freshrss-data.volume:/var/www/FreshRSS/data
+Volume=freshrss-extensions.volume:/var/www/FreshRSS/extensions
+Environment=TZ=Asia/Dhaka
+Environment=CRON_MIN=7,37
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=384M
+
+[Install]
+WantedBy=default.target

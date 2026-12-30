@@ -1,0 +1,20 @@
+[Unit]
+Description=JupyterLab for device and optics simulation
+
+[Container]
+Image=localhost/simlab:2026.12
+Pull=never
+ContainerName=simlab
+# Your user outside = the image's user inside, so the notebooks stay yours.
+UserNS=keep-id:uid=57439,gid=57439
+Volume=%h/simulation:/work:z
+# Only this machine. From the laptop, use an SSH tunnel (see README.md).
+PublishPort=127.0.0.1:8888:8888
+Environment=OMP_NUM_THREADS=6
+Secret=jupyter-token,type=env,target=JUPYTER_TOKEN
+NoNewPrivileges=true
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=300
+MemoryMax=10G

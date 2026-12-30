@@ -1,0 +1,4 @@
+ntfy.home.arpa {
+	tls internal
+	reverse_proxy ntfy:80
+}

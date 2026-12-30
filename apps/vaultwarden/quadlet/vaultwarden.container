@@ -1,0 +1,22 @@
+[Unit]
+Description=Vaultwarden password manager
+
+[Container]
+Image=docker.io/vaultwarden/server:1.38.0
+ContainerName=vaultwarden
+Network=edge.network
+Volume=vaultwarden.volume:/data
+Environment=TZ=Asia/Dhaka
+Environment=DOMAIN=https://vault.home.arpa
+# Change to false right after you created your own account.
+Environment=SIGNUPS_ALLOWED=true
+NoNewPrivileges=true
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=256M
+
+[Install]
+WantedBy=default.target

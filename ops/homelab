@@ -1,0 +1,645 @@
+#!/usr/bin/env bash
+# homelab: look after the self-hosted apps on this machine.
+#
+#   homelab                     is everything all right?
+#   homelab list                the apps, and which ones are installed
+#   homelab install <app>       install an app from the repository
+#   homelab update <app>        apply what the repository says now (new version or setting)
+#   homelab rollback <app>      go back to just before the last update
+#   homelab backup              back up every installed app
+#   homelab restore <app> [folder]   put one app's data back
+#   homelab log <app>           the app's latest messages
+#   homelab report              a summary to paste into a chat when you ask for help
+#
+# Runs as your normal user, never with sudo.
+set -euo pipefail
+umask 077
+
+repo=${HOMELAB_REPO:-$HOME/fedora-45-homelab}
+units=${HOMELAB_UNITS:-$HOME/.config/containers/systemd}
+backups=${BACKUP_DIR:-$HOME/backups}
+keep_days=${KEEP_DAYS:-14}
+wait_seconds=${HOMELAB_WAIT:-240}
+config=$HOME/.config/homelab
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+
+die() { echo "homelab: $*" >&2; exit 1; }
+say() { printf '%s\n' "$*"; }
+confirm() {
+    local answer
+    read -rp "$1 [y/N] " answer
+    [[ $answer == [yY] ]]
+}
+
+[ "$(id -u)" -ne 0 ] || [ -n "${HOMELAB_TEST:-}" ] || die "run this as your normal user, without sudo"
+apps_file=$repo/ops/apps.conf
+[ -r "$apps_file" ] || die "$apps_file is missing. Copy the repository here first (docs, chapter 00)."
+
+work=$(mktemp -d)
+stopped=()
+hint=""
+finish() {
+    if [ "$?" -ne 0 ] && [ -n "$hint" ]; then echo "homelab: $hint" >&2; fi
+    # Whatever happens, never leave an app switched off.
+    if [ "${#stopped[@]}" -gt 0 ]; then systemctl --user start "${stopped[@]}" || true; fi
+    rm -rf "${work:?}"
+}
+trap finish EXIT
+
+# ── the app list ───────────────────────────────────────────────────────────
+
+app_names() { grep -vE '^[[:space:]]*(#|$)' "$apps_file" | cut -d'|' -f1 | tr -d ' '; }
+
+# Fills: app, services, volumes, health, address, random_secrets
+load() {
+    local line name s v h a r
+    app=$1 services=() volumes=() random_secrets=()
+    while IFS= read -r line; do
+        IFS='|' read -r name s v h a r <<< "$line"
+        [ "${name// /}" = "$app" ] || continue
+        read -ra services <<< "$s"
+        read -ra volumes <<< "$v" || true
+        health=${h// /}
+        address=${a// /}
+        read -ra random_secrets <<< "$r" || true
+        return 0
+    done < <(grep -vE '^[[:space:]]*(#|$)' "$apps_file")
+    die "there is no app called '$app'. See: homelab list"
+}
+
+installed() { [ -e "$units/${services[0]}.container" ]; }
+running() { systemctl --user is-active --quiet "$1"; }
+
+# Every Quadlet file that belongs to the loaded app, one path per line
+app_files() {
+    local main folder service ref
+    main=$(find "$repo/apps" "$repo/simulation" "$repo/machines" -name "${services[0]}.container" | head -n 1)
+    [ -n "$main" ] || die "the repository has no files for '$app'"
+    folder=$(dirname "$main")
+    {
+        for service in "${services[@]}"; do
+            [ -e "$folder/$service.container" ] || die "$folder/$service.container is missing"
+            echo "$folder/$service.container"
+            while read -r ref; do
+                if [ -e "$folder/$ref" ]; then
+                    echo "$folder/$ref"
+                elif [ -e "$repo/machines/fedorabms/home/.config/containers/systemd/$ref" ]; then
+                    echo "$repo/machines/fedorabms/home/.config/containers/systemd/$ref"
+                else
+                    die "$service needs $ref, which does not exist"
+                fi
+            done < <(sed -nE 's/^(Volume|Network)=([A-Za-z0-9-]+\.(volume|network)).*/\2/p' "$folder/$service.container")
+        done
+    } | sort -u
+}
+
+# ── is it working? ─────────────────────────────────────────────────────────
+
+# Prints what an address answers: 200, 502, or 000 for nothing at all
+ask() {
+    local url=$1 ca=$work/ca.crt
+    if [[ $url == http://* ]]; then
+        curl -s -o /dev/null -m 15 -w '%{http_code}' "$url" || true
+        return
+    fi
+    if [ ! -s "$ca" ]; then
+        podman exec caddy cat /data/caddy/pki/authorities/local/root.crt > "$ca" 2>/dev/null || true
+    fi
+    curl -s -o /dev/null -m 15 -w '%{http_code}' --cacert "$ca" \
+        --resolve "$address.home.arpa:443:127.0.0.1" "https://$address.home.arpa$url" || true
+}
+
+answers() {
+    [ "$health" != - ] || return 0
+    code=$(ask "$health")
+    [[ $code =~ ^(2..|3..|401)$ ]]
+}
+
+wait_until_well() {
+    local waited=0 service all
+    printf 'Waiting for %s' "$app"
+    while [ "$waited" -lt "$wait_seconds" ]; do
+        all=1
+        for service in "${services[@]}"; do running "$service" || all=0; done
+        if [ "$all" = 1 ] && answers; then say " ... works"; return 0; fi
+        printf '.'
+        sleep 5
+        waited=$((waited + 5))
+    done
+    say " ... no answer after $wait_seconds seconds"
+    return 1
+}
+
+# ── check ──────────────────────────────────────────────────────────────────
+
+problems=()
+quiet=0
+line() { [ "$quiet" = 1 ] || printf '%-5s %-18s %s\n' "$1" "$2" "$3"; }
+ok()   { line OK "$1" "$2"; }
+note() { line note "$1" "$2"; }
+bad()  { line FIX "$1" "$2"; problems+=("$1"); }
+
+check() {
+    local name service count value used mount newest_kernel age_hours latest restarts days end
+
+    # The apps
+    for name in $(app_names); do
+        load "$name"
+        installed || continue
+        count=0
+        for service in "${services[@]}"; do
+            if ! running "$service"; then
+                if [ "$app" = simlab ]; then note simlab "off (start it when you need it)"; continue 2; fi
+                bad "$app" "$service is not running. See: homelab log $app"
+                count=1
+            fi
+            restarts=$(systemctl --user show "$service" -p NRestarts --value 2>/dev/null || echo 0)
+            if [ "${restarts:-0}" -gt 5 ]; then
+                bad "$app" "$service restarted $restarts times. See: homelab log $app"
+                count=1
+            fi
+        done
+        [ "$count" = 0 ] || continue
+        if answers; then ok "$app" "works"; else bad "$app" "runs, but answers '$code'. See: homelab log $app"; fi
+    done
+
+    # The model server, seen from the other machine. Off is normal: it is a PC.
+    if [ -e "$units/caddy.container" ]; then
+        value=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "${HOMELAB_AI:-http://192.168.0.200:8080}/health" || true)
+        if [ "$value" = 200 ]; then ok "AI models" "reachable"; else note "AI models" "not reachable (is the desktop on?)"; fi
+    fi
+
+    # The machine
+    count=$(systemctl --failed --plain --no-legend | wc -l)
+    if [ "$count" = 0 ]; then ok "system services" "none failed"; else bad "system services" "$count failed. See: systemctl --failed"; fi
+    count=$(systemctl --user --failed --plain --no-legend | wc -l)
+    if [ "$count" = 0 ]; then ok "user services" "none failed"; else bad "user services" "$count failed. See: systemctl --user --failed"; fi
+
+    for mount in / /home /srv/models /srv/share; do
+        if [ "$mount" != / ] && ! mountpoint -q "$mount"; then continue; fi
+        used=$(df --output=pcent "$mount" | tail -n 1 | tr -dc '0-9')
+        if [ "$used" -ge 85 ]; then bad "disk $mount" "$used% full. See chapter 16"; else ok "disk $mount" "$used% full"; fi
+    done
+
+    value=$(awk '/^MemAvailable/ {print int($2 / 1024)}' /proc/meminfo)
+    if [ "$value" -lt 500 ]; then bad memory "only $value MB available. Stop an app"; else ok memory "$value MB available"; fi
+
+    count=$(journalctl -k --since -1d --no-pager -q 2>/dev/null | grep -ciE 'out of memory|oom-kill' || true)
+    if [ "$count" != 0 ]; then bad "memory limit" "a program was stopped for using too much. See: journalctl -k --since -1d | grep -i oom"; fi
+
+    value=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo unknown)
+    if [ "$value" = yes ]; then ok clock "$(date '+%F %H:%M'), synchronised"; else bad clock "not synchronised: $(date '+%F %H:%M'). A wrong clock breaks HTTPS"; fi
+
+    count=$(journalctl -t smartd --since -8d --no-pager -q 2>/dev/null | grep -ciE 'currently unreadable|offline uncorrectable|FAILED SMART|FAILING|self-test log error count' || true)
+    if systemctl is-active --quiet smartd; then
+        if [ "$count" = 0 ]; then ok "disk health" "no warnings this week"; else bad "disk health" "smartd warned $count times. See: journalctl -t smartd --since -8d"; fi
+    else
+        note "disk health" "not watched. Switch on: sudo systemctl enable --now smartd"
+    fi
+
+    if systemctl is-active --quiet firewalld; then ok firewall "on"; else bad firewall "off. Start: sudo systemctl start firewalld"; fi
+    if systemctl is-active --quiet dnf5-automatic.timer; then ok "auto updates" "on"; else bad "auto updates" "off. See chapter 04"; fi
+    value=$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || echo unknown)
+    if [ "$value" != yes ]; then bad "start at boot" "off. Fix: sudo loginctl enable-linger $(id -un)"; fi
+
+    # Kernel and driver
+    newest_kernel=$(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | sort -V | tail -n 1 || true)
+    if [ -n "$newest_kernel" ] && [ "$newest_kernel" != "$(uname -r)" ]; then
+        if rpm -q akmods >/dev/null 2>&1 && ! modinfo -k "$newest_kernel" nvidia >/dev/null 2>&1; then
+            bad "NVIDIA driver" "not built for the new kernel. Do NOT reboot. Run: sudo gpu-kernel-check"
+        else
+            note reboot "a new kernel waits. Reboot when it suits you"
+        fi
+    fi
+    if [ -e "$units/llama-server.container" ]; then
+        if nvidia-smi >/dev/null 2>&1; then ok "graphics card" "works"; else bad "graphics card" "nvidia-smi fails. See chapter 17"; fi
+    fi
+
+    # Backups
+    if systemctl --user is-active --quiet homelab-backup.timer; then
+        latest=$(find "$backups" -mindepth 1 -maxdepth 1 -type d -name '20??-??-??_*' 2>/dev/null | sort | tail -n 1 || true)
+        if [ -z "$latest" ]; then
+            bad backup "none yet. Run: homelab backup"
+        else
+            age_hours=$((($(date +%s) - $(stat -c %Y "$latest")) / 3600))
+            if [ "$age_hours" -gt 36 ]; then bad backup "the last one is $age_hours hours old. Run: homelab backup"; else ok backup "$(basename "$latest"), $(du -sh "$latest" | cut -f1)"; fi
+        fi
+    elif [ -e "$units/caddy.container" ]; then
+        bad backup "no nightly backup. See chapter 14"
+    fi
+
+    # Fedora itself
+    end=$(sed -nE 's/^SUPPORT_END="?([0-9-]+)"?/\1/p' /etc/os-release)
+    if [ -n "$end" ]; then
+        days=$((($(date -d "$end" +%s) - $(date +%s)) / 86400))
+        if [ "$days" -lt 60 ]; then bad "Fedora version" "gets no more updates after $end. See chapter 16"; else ok "Fedora version" "supported until $end"; fi
+    fi
+
+    [ "$quiet" = 1 ] || say ""
+    if [ "${#problems[@]}" = 0 ]; then say "$(hostname -s): everything works."; else say "$(hostname -s): ${#problems[@]} to fix: $(join "${problems[@]}")"; fi
+}
+
+join() { local first=1 item; for item; do [ "$first" = 1 ] || printf ', '; printf '%s' "$item"; first=0; done; }
+
+# For the daily timer: speaks up when something is wrong, and once a week to
+# show that it is still alive. The message holds the names of checks, nothing else.
+alert() {
+    local result title priority=default
+    [ -r "$config/alert-url" ] || die "$config/alert-url is missing. See chapter 16."
+    quiet=1
+    if result=$(check; [ "${#problems[@]}" = 0 ]); then
+        title="All well"
+    else
+        title="Needs a look" priority=high
+    fi
+    say "$result"
+    if [ "$title" = "All well" ] && [ "$(date +%u)" != 7 ] && [ "${1:-}" != test ]; then return 0; fi
+    curl -fsS -m 30 -o /dev/null -H "Title: $title" -H "Priority: $priority" -d "$result" "$(cat "$config/alert-url")" || die "the alert could not be sent"
+}
+
+# ── backup and restore ─────────────────────────────────────────────────────
+
+# Makes a new folder for the current state and prints its path. Never reuses one.
+new_folder() {
+    local path
+    mkdir -p "$backups"
+    while path=$backups/$1-$(date +%F_%H%M%S); ! mkdir "$path" 2>/dev/null; do
+        [ -e "$path" ] || die "cannot write to $backups"
+        sleep 1
+    done
+    echo "$path"
+}
+
+# Copies the loaded app's data into a folder. The app is off while its files are copied.
+copy_data() {
+    local to=$1 volume was_running=0 service
+    if [ "$app" = dossier ]; then
+        if podman exec dossier-db true 2>/dev/null; then
+            podman exec dossier-db pg_dump -U dossier -d dossier -Fc > "$to/dossier-db.dump" || return 1
+        else
+            say "dossier-db is not running, so its database cannot be copied" >&2
+            return 1
+        fi
+    fi
+    for volume in "${volumes[@]}"; do podman volume exists "$volume" || return 1; done
+    if [ "${#volumes[@]}" -gt 0 ]; then
+        stopped=()
+        for service in "${services[@]}"; do
+            if [ "$service" != dossier-db ] && running "$service"; then stopped+=("$service"); was_running=1; fi
+        done
+        [ "$was_running" = 0 ] || systemctl --user stop "${stopped[@]}"
+        for volume in "${volumes[@]}"; do
+            podman volume export "$volume" | gzip > "$to/$volume.tar.gz" || return 1
+        done
+        if [ "$was_running" = 1 ]; then systemctl --user start "${stopped[@]}"; fi
+        stopped=()
+    fi
+}
+
+backup() {
+    local stamp partial name failed=0 folder folders=()
+    stamp=$(date +%F_%H%M%S)
+    partial=$backups/partial-$stamp
+    mkdir -p "$partial"
+    for name in $(app_names); do
+        load "$name"
+        installed || continue
+        if [ "${#volumes[@]}" = 0 ] && [ "$app" != dossier ]; then continue; fi
+        say "$app"
+        if ! copy_data "$partial"; then
+            say "FAILED: $app" >&2
+            failed=1
+            if [ "${#stopped[@]}" -gt 0 ]; then systemctl --user start "${stopped[@]}" || true; stopped=(); fi
+        fi
+    done
+    for folder in containers/systemd caddy searxng ntfy llama; do
+        if [ -d "$HOME/.config/$folder" ]; then folders+=("$folder"); fi
+    done
+    if [ "${#folders[@]}" -gt 0 ]; then tar -C "$HOME/.config" -czf "$partial/config.tar.gz" "${folders[@]}"; fi
+    (cd "$partial" && sha256sum -- * > SHA256SUMS)
+    if [ "$failed" = 1 ]; then die "finished WITH ERRORS. Incomplete backup: $partial (older ones are untouched)"; fi
+    mv "$partial" "$backups/$stamp"
+    # Old backups go only after a complete new one exists.
+    find "${backups:?}" -mindepth 2 -maxdepth 2 -type f -path '*/20??-??-??_*/*' -mtime "+$keep_days" -delete
+    find "${backups:?}" -mindepth 2 -type f \( -path '*/before-*' -o -path '*/partial-*' \) -mtime +60 -delete
+    find "${backups:?}" -mindepth 1 -type d -empty -delete
+    say "Done: $backups/$stamp ($(du -sh "$backups/$stamp" | cut -f1))"
+}
+
+# Is this folder a complete, undamaged copy of the loaded app?
+verify_copy() {
+    local from=$1 volume
+    if [ -e "$from/SHA256SUMS" ]; then
+        (cd "$from" && sha256sum --quiet -c SHA256SUMS) || die "$from is damaged. Choose another backup."
+    fi
+    for volume in "${volumes[@]}"; do
+        gzip -t "$from/$volume.tar.gz" 2>/dev/null || die "$from has no usable copy of $volume"
+    done
+    if [ "$app" = dossier ] && [ ! -s "$from/dossier-db.dump" ]; then die "$from has no Dossier database"; fi
+}
+
+# Puts the loaded app's data back from a folder. Replaces everything the app has now.
+put_back() {
+    local from=$1 volume
+    systemctl --user stop "${services[@]}"
+    for volume in "${volumes[@]}"; do
+        # An import into a used volume would leave newer files lying between the
+        # old ones, and that can damage a database. So: a fresh volume.
+        podman volume rm "$volume" >/dev/null
+        podman volume create "$volume" >/dev/null
+        gunzip -c "$from/$volume.tar.gz" | podman volume import "$volume" -
+    done
+    if [ "$app" = dossier ]; then
+        systemctl --user start dossier-db
+        podman exec dossier-db dropdb -U dossier --maintenance-db=postgres --if-exists --force dossier
+        podman exec dossier-db createdb -U dossier --maintenance-db=postgres dossier
+        podman exec -i dossier-db pg_restore -U dossier -d dossier --exit-on-error < "$from/dossier-db.dump"
+    fi
+}
+
+start_all() {
+    local i
+    for ((i = ${#services[@]} - 1; i >= 0; i--)); do systemctl --user start "${services[i]}"; done
+}
+
+restore() {
+    local from safety
+    load "${1:?which app? homelab restore <app> [folder]}"
+    installed || die "$app is not installed. First: homelab install $app"
+    if [ "${#volumes[@]}" = 0 ] && [ "$app" != dossier ]; then die "$app has no data to restore"; fi
+    from=${2:-$(find "$backups" -mindepth 1 -maxdepth 1 -type d -name '20??-??-??_*' 2>/dev/null | sort | tail -n 1 || true)}
+    if [ -z "$from" ] || [ ! -d "$from" ]; then die "no backup found in $backups"; fi
+    from=$(realpath "$from")
+    verify_copy "$from"
+    say "This replaces everything in $app with the copy from $(basename "$from")."
+    confirm "Go on?" || die "stopped, nothing changed"
+    safety=$(new_folder "before-restore-$app")
+    copy_data "$safety" || die "could not save the current state, so nothing was replaced"
+    say "The current state is saved in $safety"
+    hint="the restore stopped half way. Your previous data is safe: homelab restore $app $safety"
+    put_back "$from"
+    start_all
+    hint=""
+    wait_until_well || die "$app does not answer yet. See: homelab log $app"
+}
+
+# ── install, update, rollback ──────────────────────────────────────────────
+
+need_secrets() {
+    local secret missing=() file
+    # First what only you can make, so that nothing is half done.
+    for file in "$@"; do
+        while read -r secret; do
+            [[ " ${random_secrets[*]-} " != *" $secret "* ]] || continue
+            podman secret exists "$secret" || missing+=("$secret")
+        done < <(sed -nE 's/^Secret=([^,]+).*/\1/p' "$file")
+    done
+    if [ "${#missing[@]}" -gt 0 ]; then
+        die "missing: $(printf '%s\n' "${missing[@]}" | sort -u | tr '\n' ' ')- only you can make these. The page of $app says how."
+    fi
+    for secret in "${random_secrets[@]}"; do
+        podman secret exists "$secret" && continue
+        for file in "${volumes[@]}"; do
+            if podman volume exists "$file"; then
+                die "the secret $secret is missing, but $app already has data. Put the old value back from your password manager; a new one could lock you out."
+            fi
+        done
+        openssl rand -hex 32 | tr -d '\n' | podman secret create "$secret" - >/dev/null
+        say "Made the secret $secret. Save it in your password manager (chapter 21)."
+    done
+}
+
+copy_settings() {
+    local folder=$repo/apps/$app/config file
+    [ -d "$folder" ] || return 0
+    mkdir -p "$HOME/.config/$app"
+    for file in "$folder"/*; do
+        if ! cmp -s "$file" "$HOME/.config/$app/$(basename "$file")"; then
+            install -m 644 "$file" "$HOME/.config/$app/"
+        fi
+    done
+    chmod 755 "$HOME/.config/$app"
+}
+
+add_site() {
+    local site
+    [ "$address" != - ] || return 0
+    site=$(find "$repo/apps/$app" "$repo/machines/fedorabms/home/.config/caddy/sites" -name '*.caddy' -exec grep -l "^$address\.home\.arpa" {} + 2>/dev/null | head -n 1 || true)
+    [ -n "$site" ] || die "the repository has no web address file for $app"
+    if [ ! -d "$HOME/.config/caddy/sites" ]; then
+        say "The web address belongs on the machine that runs Caddy. There: homelab site $app"
+        return 0
+    fi
+    cmp -s "$site" "$HOME/.config/caddy/sites/$(basename "$site")" && return 0
+    cp "$HOME/.config/caddy/sites/$(basename "$site")" "$work/old-site" 2>/dev/null || true
+    install -m 644 "$site" "$HOME/.config/caddy/sites/"
+    if running caddy; then
+        if ! podman exec caddy caddy validate --config /etc/caddy/Caddyfile >"$work/caddy.log" 2>&1; then
+            # Take it back, so that Caddy still starts next time.
+            if [ -e "$work/old-site" ]; then cp "$work/old-site" "$HOME/.config/caddy/sites/$(basename "$site")"; else rm -f "$HOME/.config/caddy/sites/$(basename "${site:?}")"; fi
+            tail -n 3 "$work/caddy.log" >&2
+            die "Caddy refuses the new web address; it was taken out again"
+        fi
+        podman exec caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1
+    fi
+}
+
+install_app() {
+    local files file main
+    load "${1:?which app? See: homelab list}"
+    if installed; then die "$app is already installed. To apply changes: homelab update $app"; fi
+    files=$(app_files)
+    mapfile -t files <<< "$files"
+    need_secrets "${files[@]}"
+    copy_settings
+    say "Downloading (this can take minutes)"
+    while read -r main; do
+        case $main in
+            localhost/*) podman image exists "$main" || die "build the image $main first. The page of $app says how." ;;
+            *) podman pull -q "$main" >/dev/null || die "could not download $main" ;;
+        esac
+    done < <(sed -nE 's/^Image=//p' "${files[@]}" | sort -u)
+    mkdir -p "$units"
+    for file in "${files[@]}"; do
+        # Shared files such as edge.network may already be there. Leave them.
+        [ -e "$units/$(basename "$file")" ] || install -m 644 "$file" "$units/"
+    done
+    systemctl --user daemon-reload
+    start_all || die "$app did not start. See: homelab log $app"
+    add_site
+    wait_until_well || die "$app is installed but does not answer yet. See: homelab log $app"
+    if [ "$address" != - ]; then
+        say ""
+        say "Now, on the laptop and the desktop, once:"
+        say "  echo '192.168.0.203 $address.home.arpa' | sudo tee -a /etc/hosts"
+        say "Then open https://$address.home.arpa and create your account at once."
+    fi
+}
+
+major() { sed -E 's/.*:v?([0-9]+)(\.([0-9]+))?.*/\1 \3/' <<< "$1"; }
+
+update_app() {
+    local files file changed=() old new saved service
+    load "${1:?which app? See: homelab list}"
+    installed || die "$app is not installed. First: homelab install $app"
+    files=$(app_files)
+    mapfile -t files <<< "$files"
+    for file in "${files[@]}"; do
+        if ! cmp -s "$file" "$units/$(basename "$file")"; then changed+=("$file"); fi
+    done
+    if [ "${#changed[@]}" = 0 ]; then
+        copy_settings
+        add_site
+        say "$app already matches the repository."
+        return 0
+    fi
+
+    say "What will change (- now, + new):"
+    for file in "${changed[@]}"; do
+        if [ -e "$units/$(basename "$file")" ]; then
+            say "  $(basename "$file")"
+            { diff -U0 "$units/$(basename "$file")" "$file" || true; } | tail -n +3 | grep -E '^[-+]' | sed 's/^/    /' || true
+        else
+            say "  $(basename "$file") is new"
+        fi
+        [ -e "$units/$(basename "$file")" ] || continue
+        old=$(sed -nE 's/^Image=//p' "$units/$(basename "$file")")
+        new=$(sed -nE 's/^Image=//p' "$file")
+        case $new in
+            *postgres*|*surrealdb*)
+                [ "$(major "$old" | cut -d' ' -f1)" = "$(major "$new" | cut -d' ' -f1)" ] || die "this moves a database to another main version. That needs its own migration, see chapter 16." ;;
+            *meilisearch*)
+                [ "$(major "$old")" = "$(major "$new")" ] || die "a new Meilisearch cannot read the old index. See chapter 16." ;;
+        esac
+    done
+    confirm "Did you read the release notes, and shall I go on?" || die "stopped, nothing changed"
+
+    need_secrets "${files[@]}"
+    while read -r new; do
+        case $new in
+            localhost/*) podman image exists "$new" || die "build the image $new first" ;;
+            *) podman pull -q "$new" >/dev/null || die "could not download $new. Nothing changed." ;;
+        esac
+    done < <(sed -nE 's/^Image=//p' "${changed[@]}" | sort -u)
+
+    saved=$(new_folder "before-update-$app")
+    mkdir "$saved/units"
+    copy_data "$saved" || die "could not save the current state. Nothing changed."
+    for file in "${files[@]}"; do
+        [ ! -e "$units/$(basename "$file")" ] || cp "$units/$(basename "$file")" "$saved/units/"
+    done
+    say "The current state is saved in $saved"
+
+    systemctl --user stop "${services[@]}"
+    copy_settings
+    for file in "${changed[@]}"; do install -m 644 "$file" "$units/"; done
+    systemctl --user daemon-reload
+    start_all || true
+    add_site
+    if ! wait_until_well; then
+        for service in "${services[@]}"; do journalctl --user -u "$service" -n 8 --no-pager -o cat || true; done
+        die "$app does not work after the update. To go back: homelab rollback $app"
+    fi
+}
+
+rollback() {
+    local saved file
+    load "${1:?which app?}"
+    saved=$(find "$backups" -mindepth 1 -maxdepth 1 -type d -name "before-update-$app-20*" 2>/dev/null | sort | tail -n 1 || true)
+    [ -n "$saved" ] || die "there is no saved state from an update of $app"
+    verify_copy "$saved"
+    say "This puts $app back to $(basename "$saved"): its version, settings and data."
+    say "Anything you did in $app since then is lost."
+    confirm "Go on?" || die "stopped, nothing changed"
+    hint="the way back stopped half way. The saved state is untouched in $saved"
+    if [ "${#volumes[@]}" -gt 0 ] || [ "$app" = dossier ]; then
+        put_back "$saved"
+    fi
+    systemctl --user stop "${services[@]}"
+    for file in "$saved"/units/*; do install -m 644 "$file" "$units/"; done
+    systemctl --user daemon-reload
+    start_all
+    hint=""
+    wait_until_well || die "$app does not answer yet. See: homelab log $app"
+    say "Now put the old version back in the repository too, or the next update brings the new one again."
+}
+
+# ── information ────────────────────────────────────────────────────────────
+
+list() {
+    local name state
+    printf '%-16s %-14s %s\n' APP STATE ADDRESS
+    for name in $(app_names); do
+        load "$name"
+        state=-
+        if installed; then if running "${services[0]}"; then state=running; else state=off; fi; fi
+        printf '%-16s %-14s %s\n' "$app" "$state" "$([ "$address" = - ] || echo "https://$address.home.arpa")"
+    done
+}
+
+log() {
+    local service
+    load "${1:?which app?}"
+    for service in "${services[@]}"; do
+        say "=== $service"
+        journalctl --user -u "$service" -n "${2:-40}" --no-pager -o short-iso
+    done
+}
+
+# Takes out what must not leave the house
+clean() {
+    sed -E \
+        -e 's/(sk-|ghp_|github_pat_|hf_|tk_|eyJ)[A-Za-z0-9_.-]{12,}/[removed]/g' \
+        -e 's/([Bb]earer|[Tt]oken|[Pp]assword|[Ss]ecret|[Aa]pi[_-]?[Kk]ey)([\"'"'"']?[ =:]+[\"'"'"']?)[^ \"'"'"',;]{6,}/\1\2[removed]/g' \
+        -e 's/argon2id?[:$][^ ]+/[removed]/g' \
+        -e 's#(://[^:/ ]+):[^@/ ]+@#\1:[removed]@#g' \
+        -e 's/\b[0-9a-fA-F]{32,}\b/[removed]/g' \
+        -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z.]{2,}/[e-mail]/g'
+}
+
+report() {
+    local name service file=$HOME/homelab-report.txt
+    {
+        say "homelab report, $(hostname -s), $(date '+%F %H:%M')"
+        grep PRETTY_NAME /etc/os-release
+        uname -r
+        podman --version
+        say ""
+        check
+        say ""
+        podman ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
+        for name in $(app_names); do
+            load "$name"
+            installed || continue
+            for service in "${services[@]}"; do
+                if ! running "$service" || [[ " ${problems[*]-} " == *" $app "* ]]; then
+                    [ "$app" != simlab ] || continue
+                    say ""
+                    say "=== $service"
+                    journalctl --user -u "$service" -n 40 --no-pager -o short-iso
+                fi
+            done
+        done
+        say ""
+        say "=== warnings from the system, last day"
+        journalctl -p warning --since -1d --no-pager -q -o short-iso | tail -n 25
+    } 2>&1 | clean > "$file" || true
+    cat "$file"
+    say ""
+    say "Saved in $file. Keys and addresses are taken out automatically, but read it before you paste it anywhere."
+}
+
+case ${1:-check} in
+    check)    check; [ "${#problems[@]}" = 0 ] ;;
+    alert)    alert "${2:-}" ;;
+    list)     list ;;
+    install)  install_app "${2:-}" ;;
+    update)   update_app "${2:-}" ;;
+    rollback) rollback "${2:-}" ;;
+    site)     load "${2:?which app?}"; add_site; say "https://$address.home.arpa is set up." ;;
+    backup)   backup ;;
+    restore)  restore "${2:-}" "${3:-}" ;;
+    log)      log "${2:-}" "${3:-40}" ;;
+    report)   report ;;
+    *)        sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0"; [ "$1" = help ] ;;
+esac

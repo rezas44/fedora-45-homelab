@@ -1,0 +1,22 @@
+[Unit]
+Description=Database for Open Notebook
+
+[Container]
+Image=docker.io/surrealdb/surrealdb:v2
+ContainerName=open-notebook-db
+Network=open-notebook-internal.network
+Volume=open-notebook-db.volume:/mydata
+User=root
+# SurrealDB reads the first login from these two variables.
+Environment=SURREAL_USER=root
+Secret=open-notebook-db,type=env,target=SURREAL_PASS
+Exec=start --log info rocksdb:/mydata/mydatabase.db
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

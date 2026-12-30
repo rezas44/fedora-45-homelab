@@ -1,0 +1,31 @@
+[Unit]
+Description=Paperless-ngx document archive
+Requires=paperless-broker.service
+After=paperless-broker.service
+
+[Container]
+Image=ghcr.io/paperless-ngx/paperless-ngx:3.6.3
+ContainerName=paperless
+Network=edge.network
+Network=paperless-internal.network
+Volume=paperless-data.volume:/usr/src/paperless/data
+Volume=paperless-media.volume:/usr/src/paperless/media
+Environment=PAPERLESS_REDIS=redis://paperless-broker:6379
+Environment=PAPERLESS_DBENGINE=sqlite
+Environment=PAPERLESS_URL=https://papers.home.arpa
+Environment=PAPERLESS_TIME_ZONE=Asia/Dhaka
+Environment=PAPERLESS_OCR_LANGUAGE=eng
+# Small server: one job at a time
+Environment=PAPERLESS_TASK_WORKERS=1
+Environment=PAPERLESS_THREADS_PER_WORKER=2
+Environment=PAPERLESS_WEBSERVER_WORKERS=1
+Secret=paperless-secret,type=env,target=PAPERLESS_SECRET_KEY
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=2G
+
+[Install]
+WantedBy=default.target

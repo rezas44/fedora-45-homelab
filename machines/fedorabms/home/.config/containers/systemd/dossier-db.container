@@ -1,0 +1,26 @@
+[Unit]
+Description=PostgreSQL for Dossier
+
+[Container]
+Image=docker.io/library/postgres:18.7-alpine3.25
+ContainerName=dossier-db
+Network=dossier-internal.network
+Volume=dossier-db.volume:/var/lib/postgresql
+Environment=POSTGRES_USER=dossier
+Environment=POSTGRES_DB=dossier
+Secret=dossier-db-password,type=env,target=POSTGRES_PASSWORD
+HealthCmd=pg_isready -U dossier -d dossier
+HealthInterval=10s
+HealthTimeout=5s
+HealthRetries=10
+Notify=healthy
+NoNewPrivileges=true
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=300
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

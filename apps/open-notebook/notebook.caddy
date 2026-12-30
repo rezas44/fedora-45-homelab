@@ -1,0 +1,4 @@
+notebook.home.arpa {
+	tls internal
+	reverse_proxy open-notebook:8502
+}

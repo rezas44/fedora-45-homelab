@@ -1,0 +1,20 @@
+[Unit]
+Description=Anki flashcard sync server
+
+[Container]
+# Built on your own machine from Anki's source, see README.md
+Image=localhost/anki-sync:26.11
+Pull=never
+ContainerName=anki-sync
+Network=edge.network
+Volume=anki-sync.volume:/anki_data
+Secret=anki-sync-user,type=env,target=SYNC_USER1
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=256M
+
+[Install]
+WantedBy=default.target

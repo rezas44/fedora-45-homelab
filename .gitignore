@@ -1,0 +1,28 @@
+# Never publish secrets or private files. This is the safety net, not the plan:
+# run  bash tools/check-all.sh  before every push.
+.env
+*.env
+*.key
+*.pem
+*.p12
+*.crt
+id_*
+secrets/
+private/
+
+# Data and downloads
+backups/
+*.dump
+*.tar.gz
+*.gguf
+*.UPF
+*.upf
+tmp/
+
+# Leftovers
+__pycache__/
+.ipynb_checkpoints/
+*.swp
+*~
+.DS_Store
+.directory

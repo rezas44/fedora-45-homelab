@@ -1,0 +1,4 @@
+search.home.arpa {
+	tls internal
+	reverse_proxy searxng:8080
+}

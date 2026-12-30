@@ -1,0 +1,6 @@
+[Unit]
+Description=Back up the self-hosted apps
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/homelab backup

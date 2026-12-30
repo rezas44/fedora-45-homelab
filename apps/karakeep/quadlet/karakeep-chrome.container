@@ -1,0 +1,19 @@
+[Unit]
+Description=Browser that saves pages for Karakeep
+
+[Container]
+# Upstream offers this helper only under the moving tag "release".
+Image=ghcr.io/karakeep-app/karakeep-chrome:release
+ContainerName=karakeep-chrome
+Network=karakeep.network
+RunInit=true
+Exec=--disable-gpu --disable-dev-shm-usage --hide-scrollbars --disable-blink-features=AutomationControlled --window-size=1440,900
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=768M
+
+[Install]
+WantedBy=default.target

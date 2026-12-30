@@ -1,0 +1,21 @@
+[Unit]
+Description=Jellyfin media server
+
+[Container]
+Image=docker.io/jellyfin/jellyfin:12.4
+ContainerName=jellyfin
+AddDevice=nvidia.com/gpu=all
+Volume=jellyfin-config.volume:/config
+Volume=jellyfin-cache.volume:/cache
+Volume=/srv/share/media:/media:ro,z
+PublishPort=8096:8096
+Environment=TZ=Asia/Dhaka
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=2G
+
+[Install]
+WantedBy=default.target

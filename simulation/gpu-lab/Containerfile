@@ -1,0 +1,6 @@
+# PyTorch with CUDA, for machine learning on simulation data.
+FROM docker.io/library/python:3.13-slim
+
+RUN pip install --no-cache-dir torch==2.16.0 numpy
+WORKDIR /work
+CMD ["python"]

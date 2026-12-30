@@ -1,0 +1,4 @@
+watch.home.arpa {
+	tls internal
+	reverse_proxy changedetection:5000
+}

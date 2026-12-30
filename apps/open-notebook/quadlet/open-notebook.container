@@ -1,0 +1,31 @@
+[Unit]
+Description=Open Notebook research assistant
+Requires=open-notebook-db.service
+After=open-notebook-db.service
+
+[Container]
+# Upstream documents the tag "v1-latest": the newest 1.x release.
+Image=docker.io/lfnovo/open_notebook:v1-latest
+ContainerName=open-notebook
+Network=edge.network
+Network=open-notebook-internal.network
+Volume=open-notebook-data.volume:/app/data
+Environment=API_URL=https://notebook.home.arpa
+Environment=SURREAL_URL=ws://open-notebook-db:8000/rpc
+Environment=SURREAL_USER=root
+Environment=SURREAL_NAMESPACE=open_notebook
+Environment=SURREAL_DATABASE=open_notebook
+# One request at a time: the GPU holds one model
+Environment=OPEN_NOTEBOOK_WORKER_MAX_TASKS=1
+Secret=open-notebook-key,type=env,target=OPEN_NOTEBOOK_ENCRYPTION_KEY
+Secret=open-notebook-password,type=env,target=OPEN_NOTEBOOK_PASSWORD
+Secret=open-notebook-db,type=env,target=SURREAL_PASSWORD
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=1536M
+
+[Install]
+WantedBy=default.target

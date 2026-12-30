@@ -1,0 +1,29 @@
+# ~/.config/searxng/settings.yml  (mode 644)
+# Only what differs from SearXNG's own defaults.
+use_default_settings: true
+
+general:
+  instance_name: "Home search"
+
+search:
+  safe_search: 0
+  # Open WebUI asks for JSON. Without this line every search ends in "403 Forbidden".
+  formats:
+    - html
+    - json
+
+server:
+  # The real key comes from the podman secret "searxng-secret".
+  secret_key: "set-by-podman-secret"
+  # The limiter protects public servers. Only named devices reach this one.
+  limiter: false
+  public_instance: false
+  image_proxy: true
+
+# Scholarly sources that are switched off by default
+# (arXiv, Google Scholar, Semantic Scholar and PubMed are already on).
+engines:
+  - name: crossref
+    disabled: false
+  - name: openalex
+    disabled: false

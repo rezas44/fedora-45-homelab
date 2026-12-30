@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# /usr/local/sbin/gpu-kernel-check  (root:root, mode 755)
+# Is it safe to reboot after a kernel update? Only once the NVIDIA module has
+# been built for the NEWEST installed kernel. Read-only: changes nothing.
+set -euo pipefail
+
+newest=$(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -V | tail -n 1)
+running=$(uname -r)
+
+echo "Running kernel: $running"
+echo "Newest kernel:  $newest"
+
+if version=$(modinfo -k "$newest" -F version nvidia 2>/dev/null); then
+    echo "OK: NVIDIA $version is built for $newest. Safe to reboot."
+else
+    echo "WAIT: no NVIDIA module for $newest yet. Do not reboot."
+    echo "Look again in 5 minutes. If it stays like this: sudo akmods --kernels $newest"
+    exit 1
+fi

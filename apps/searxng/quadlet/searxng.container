@@ -1,0 +1,23 @@
+[Unit]
+Description=SearXNG private web search
+
+[Container]
+Image=docker.io/searxng/searxng:2026.12.26-34c191342
+ContainerName=searxng
+Network=edge.network
+# Read-only: the container may not change the owner of your config folder.
+Volume=%h/.config/searxng:/etc/searxng:ro,z
+Volume=searxng-cache.volume:/var/cache/searxng
+Environment=FORCE_OWNERSHIP=false
+Environment=SEARXNG_BASE_URL=https://search.home.arpa/
+Secret=searxng-secret,type=env,target=SEARXNG_SECRET
+NoNewPrivileges=true
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

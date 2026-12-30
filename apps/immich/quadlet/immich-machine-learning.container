@@ -1,0 +1,17 @@
+[Unit]
+Description=Immich search and face recognition
+
+[Container]
+Image=ghcr.io/immich-app/immich-machine-learning:v4.0.1
+ContainerName=immich-machine-learning
+Network=immich.network
+Volume=immich-models.volume:/cache
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=3G
+
+[Install]
+WantedBy=default.target

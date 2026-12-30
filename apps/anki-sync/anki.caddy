@@ -1,0 +1,4 @@
+anki.home.arpa {
+	tls internal
+	reverse_proxy anki-sync:8080
+}

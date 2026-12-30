@@ -1,0 +1,7 @@
+{
+	skip_install_trust
+	auto_https disable_redirects
+}
+
+# One small file per site. Adding an app = adding one file to sites/.
+import /etc/caddy/sites/*.caddy

@@ -1,0 +1,18 @@
+[Unit]
+Description=Uptime Kuma service monitor
+
+[Container]
+Image=docker.io/louislam/uptime-kuma:2.5.13
+ContainerName=uptime-kuma
+Network=edge.network
+Volume=uptime-kuma.volume:/app/data
+Environment=TZ=Asia/Dhaka
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

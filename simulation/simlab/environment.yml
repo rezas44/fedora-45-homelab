@@ -1,0 +1,22 @@
+# Packages for the simlab container. Resolved and tested on 2026-12-30.
+name: base
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13
+  - pymeep=1.36
+  - jupyterlab=4.7
+  - ipykernel
+  - ipywidgets
+  - numpy
+  - scipy
+  - matplotlib
+  - pandas
+  - scikit-learn
+  - pip
+  - pip:
+      - devsim==2.13.1
+      # Keep this one, and don't add Intel MKL: with MKL 2026 DEVSIM fails with
+      # "Convergence failure!" even on its own diode example.
+      - scipy-openblas32
+      - tmm==0.2.0

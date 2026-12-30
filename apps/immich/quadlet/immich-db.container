@@ -1,0 +1,23 @@
+[Unit]
+Description=Database for Immich
+
+[Container]
+# The image Immich v4.0.1 names in its own compose file
+Image=ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+ContainerName=immich-db
+Network=immich.network
+Volume=immich-db.volume:/var/lib/postgresql
+ShmSize=128m
+Environment=POSTGRES_USER=postgres
+Environment=POSTGRES_DB=immich
+Environment=POSTGRES_INITDB_ARGS=--data-checksums
+Secret=immich-db-password,type=env,target=POSTGRES_PASSWORD
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target

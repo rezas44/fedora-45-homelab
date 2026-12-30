@@ -1,0 +1,24 @@
+[Unit]
+Description=changedetection.io page watcher
+
+[Container]
+Image=ghcr.io/dgtlmoon/changedetection.io:0.71.5
+ContainerName=changedetection
+Network=edge.network
+Volume=changedetection.volume:/datastore
+Environment=TZ=Asia/Dhaka
+Environment=BASE_URL=https://watch.home.arpa
+Environment=USE_X_SETTINGS=1
+Environment=FETCH_WORKERS=3
+# Private addresses stay blocked, except the ntfy container for notifications.
+Environment=ALLOW_IANA_PRIVATE_HOSTS=ntfy
+NoNewPrivileges=true
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target
