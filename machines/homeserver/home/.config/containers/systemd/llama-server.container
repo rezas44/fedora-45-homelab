@@ -9,12 +9,19 @@ AddDevice=nvidia.com/gpu=all
 # cannot relabel (exit code 126). Docs chapter 07 sets the label once instead.
 Volume=/srv/models:/models:ro
 Volume=%h/.config/llama:/etc/llama:ro,z
+# The driver translates the GPU code for this card on first use (about 2 minutes).
+# Keep the result, otherwise every restart does it again.
+Volume=llama-cuda-cache:/cuda-cache
+Environment=CUDA_CACHE_PATH=/cuda-cache
+Environment=CUDA_CACHE_MAXSIZE=4294967296
 PublishPort=8080:8080
 Secret=llama-api-key,type=mount,target=/run/secrets/llama-api-key
 Exec=--host 0.0.0.0 --port 8080 --models-preset /etc/llama/models.ini --models-max 1 --sleep-idle-seconds 600 --api-key-file /run/secrets/llama-api-key
 NoNewPrivileges=true
 
 [Service]
+# After a boot, wait until the model disk and the graphics card are ready.
+ExecStartPre=/usr/bin/timeout 120 /usr/bin/sh -c 'until mountpoint -q /srv/models && test -e /var/run/cdi/nvidia.yaml; do sleep 1; done'
 Restart=on-failure
 RestartSec=10
 TimeoutStartSec=900

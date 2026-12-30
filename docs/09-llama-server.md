@@ -10,6 +10,7 @@ One server that offers four models by name and keeps one of them on the card at 
 
 - The card has 6 GB, enough for one 4B model with a long text. **Router mode** loads the model an app asks for and drops the last one.
 - After 10 idle minutes it frees the card for games and simulations.
+- The container is new at every start, so everything worth keeping lives outside it: the models, and the `llama-cuda-cache` volume with the GPU code translated for your card.
 
 ## 🔧 Steps
 
@@ -56,7 +57,15 @@ unset KEY
 nvidia-smi --query-gpu=memory.used --format=csv
 ```
 
-Expect `{"status":"ok"}`, an answer, and around 4 GB in use. Change `generalist` to try the others. The first load takes 3 to 16 seconds from a hard disk.
+Expect `{"status":"ok"}`, an answer, and around 4 GB in use. Change `generalist` to try the others. **The very first answer takes about 2 minutes:** this image has no ready-made code for a GTX 16 card, so the driver translates it once. The volume keeps the result. Later, loading a model takes 2 to 20 seconds.
+
+Now prove that it survives a restart. **[✅ ran here]**
+
+```bash
+sudo systemctl reboot
+```
+
+Don't log in on its screen. Three minutes later, an app must get an answer from it.
 
 Measured on this machine:
 
@@ -74,6 +83,8 @@ journalctl --user -u llama-server -n 50 --no-pager
 ```
 
 - **Exit code 126, `lost+found`, permission denied:** the model folder is mounted with `:z`. Remove that, and set the label as in [chapter 07](07-model-disk.md), step 4.
+- **Every first answer after a restart takes minutes:** one processor core is at 100% while the card does nothing. The translated GPU code isn't being kept. `podman exec llama-server du -sh /cuda-cache` must show several MB. After a driver or image update, one slow answer is normal.
+- **Starting fails after two minutes:** the model disk or the card isn't there. The service waits for both. Check `findmnt /srv/models` and `nvidia-smi`.
 - **Answers are nonsense or run on the processor:** stay on the `server-cuda` image (CUDA 12). Both were reported for CUDA 13 builds.
 
 ## ⏪ Undo
@@ -88,6 +99,7 @@ systemctl --user daemon-reload
 
 - llama.cpp server: https://github.com/ggml-org/llama.cpp/tree/master/tools/server
 - llama.cpp container images: https://github.com/ggml-org/llama.cpp/blob/master/docs/docker.md
+- NVIDIA on translated code and its cache: https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/environment-variables.html
 
 🏠 [README](../README.md) · ⬅️ [🦭 08 Podman with GPU](08-podman-gpu.md) · [📮 10 Dossier](10-dossier.md) ➡️
 

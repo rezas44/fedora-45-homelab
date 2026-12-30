@@ -75,6 +75,8 @@ Please explain the cause first. Then give one step at a time, with a check after
 | `permission denied` on a folder | SELinux label | `sudo ausearch -m avc -ts recent`, then `ls -Z` |
 | Exit code 126 with `lost+found` | `:z` on a whole disk | [chapter 07](07-model-disk.md), step 4 |
 | `no such secret` | a secret was never created | `podman secret ls`; the app's page |
+| The first AI answer after a restart takes minutes | the translated GPU code is not kept, or the driver or image is new | [chapter 09](09-llama-server.md), "If it doesn't start" |
+| Dossier's connection test fails, later it works | the test gives up after 60 seconds | wait a minute, test again |
 | Everything is down after a reboot | linger is off | `sudo loginctl enable-linger "$USER"` |
 | `nvidia-smi` fails after an update | no module for the new kernel | choose the older kernel in the boot menu, then `sudo gpu-kernel-check` |
 | SearXNG in Open WebUI: `403` | JSON is off | [SearXNG](../apps/searxng/README.md) |

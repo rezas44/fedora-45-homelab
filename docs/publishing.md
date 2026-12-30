@@ -91,6 +91,7 @@ Deleting the file is not enough: the old version stays in the history. **Replace
 | --- | --- |
 | `Name already exists on this account` | the repository is already there: `git remote add origin git@github.com:rezas44/fedora-45-homelab.git`, then `git push -u origin main` |
 | `Author identity unknown` | `git config --global user.name "..."` and `user.email "..."` |
+| GitHub shows a commit as "Unverified" | add your public SSH key on GitHub a second time, as type **Signing Key**. Then `git config gpg.format ssh`, `git config user.signingkey ~/.ssh/<YOUR KEY>.pub`, `git config commit.gpgsign true` |
 | `Permission denied (publickey)` | step 1, the HTTPS part, then `git remote set-url origin https://github.com/rezas44/fedora-45-homelab.git` and `git push -u origin main` |
 | The commit stops with "API key or token" | the guard found something; it names the file and line |
 
